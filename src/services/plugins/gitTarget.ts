@@ -56,7 +56,7 @@ const busy = new Set<string>();
 export async function changeTarget(
   id: string,
   action: 'save' | 'delete' | 'publish',
-  input: Partial<GitMarketplaceTarget> & { token?: string },
+  input: Partial<GitMarketplaceTarget> & { token?: string; adoptExisting?: boolean },
   beforeChange: () => Promise<unknown>,
   files?: ReadonlyMap<string, Buffer>,
 ) {
@@ -71,7 +71,7 @@ export async function changeTarget(
       return null;
     }
     if (action === 'save') {
-      const { repository = '', branch = '', username = '', token } = input;
+      const { repository = '', branch = '', username = '', token, adoptExisting } = input;
       const same = current && repository === current.repository && branch === current.branch;
       const target = {
         repository,
@@ -83,15 +83,24 @@ export async function changeTarget(
       validateTarget(target);
       if (typeof token !== 'string' || !token || token.length > 4096 || /\s/.test(token))
         throw new InvalidTarget();
-      await runGitMarketplace(target, token);
+      const commit = await runGitMarketplace(
+        target,
+        token,
+        undefined,
+        adoptExisting === true ? { adoptExisting: true } : undefined,
+      );
       await beforeChange();
-      const identity = binding(id, target);
+      const savedTarget = {
+        ...target,
+        commit: commit || undefined,
+      };
+      const identity = binding(id, savedTarget);
       const encryptedValues = await encryptCredentialValues(
         identity.serverName,
         identity.username,
         { token },
       );
-      return await store(id, { ...target, encryptedValues }, input.revision);
+      return await store(id, { ...savedTarget, encryptedValues }, input.revision);
     }
     if (!current || !files) throw new GitConflict();
     const { token } = await decryptCredentialValues({
